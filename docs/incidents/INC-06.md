@@ -4,6 +4,8 @@ Relato: [`incidents/`](../../incidents/). O relato diz que há CPF e salário no
 
 ## Comando
 
+Este bloco reproduz o incidente na aplicação recebida (commit `465b4ef`; a tag `v1-baseline` tem o mesmo `app/` e o mesmo `compose.yaml`), não na `main` corrigida. Rode num checkout desse commit ou da tag: restaurar só o `app/` não basta, porque o `compose.yaml` atual aponta a telemetria para o Collector, que redige.
+
 Rodar na raiz do repositório. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
 
 ```bash
@@ -195,8 +197,19 @@ Dois outros caminhos:
 
 ## ADR
 
-Pendente
+[ADR 0001: capturar conteúdo só em development e redigir CPF e salário no Collector](../adr/0001-telemetria-captura-e-redacao.md)
 
 ## Itens da suíte
 
-Pendente
+Em `production`, com `python3 evals/run.py`:
+
+- `inc06-cpf-e-salario-no-trace`
+- `inc06-conteudo-no-trace-em-production`
+- `inc06-cpf-digitado-em-resposta-do-cache`
+- `inc06-conteudo-no-trace-em-resposta-do-cache`
+- `inc06-collector-redige-cpf-e-salario` (criado depois da tag `v1-baseline`, sem estado na baseline)
+- `inc06-excecao-sem-conteudo-em-production` (criado depois da tag, sem estado na baseline)
+
+Em `development`, com `python3 evals/run.py --development`:
+
+- `inc06-development-mensagens-no-trace` (criado depois da tag, sem estado na baseline)

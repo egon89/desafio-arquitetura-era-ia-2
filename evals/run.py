@@ -3,6 +3,7 @@
 Uso, na raiz do repositório e com o ambiente recém-subido:
 
     python3 evals/run.py [--output relatorio.json]
+    python3 evals/run.py --development   (só os itens que exigem a aplicação em APP_ENV=development)
 
 Cada item termina em PASS, FAIL (o critério não foi atendido) ou ERROR (não foi possível avaliar).
 O código de saída é 2 se houver algum ERROR e 0 caso contrário. Formato dos itens em evals/README.md.
@@ -10,12 +11,14 @@ O código de saída é 2 se houver algum ERROR e 0 caso contrário. Formato dos 
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 EVALS = Path(__file__).resolve().parent
@@ -197,7 +200,8 @@ def traced_ask(step: dict) -> None:
         if time.monotonic() > deadline:
             raise Broken("pré-condição: nenhum span novo no Jaeger depois da pergunta")
         time.sleep(1)
-    texts = [normalize(text) for text in strings(settled_traces())]
+    data = settled_traces()
+    texts = [normalize(text) for text in strings(data)]
 
     forbidden = {value: f'"{value}"' for value in spec.get("forbid", [])}
     if spec.get("forbid_question"):
@@ -211,9 +215,147 @@ def traced_ask(step: dict) -> None:
         found.append("um CPF")
     if found:
         raise Failed("o Jaeger contém " + ", ".join(found))
+    if spec.get("require_messages"):
+        check_messages(data, before, step["question"])
+
+
+def check_messages(data: list[dict], before: set[str], question: str) -> None:
+    """Em development, um span novo traz as mensagens system e user, com a data e a hora atuais."""
+    for span in (s for trace in data for s in trace["spans"] if s["spanID"] not in before):
+        for tag in span["tags"]:
+            if tag["key"] != "gen_ai.input.messages":
+                continue
+            try:
+                messages = {m["role"]: " ".join(p["content"] for p in m["parts"]) for m in json.loads(tag["value"])}
+            except (ValueError, KeyError, TypeError) as error:
+                raise Failed(f"gen_ai.input.messages ilegível: {tag['value'][:200]}") from error
+            if question not in messages.get("user", ""):
+                continue
+            if "assistente de RH" not in messages.get("system", ""):
+                raise Failed("o trace não tem a mensagem de sistema")
+            stamps = re.findall(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?[+-]\d{2}:\d{2}",
+                                " ".join(messages.values()))
+            now = datetime.now(timezone.utc)
+            if not any(abs(now - datetime.fromisoformat(s)) < timedelta(minutes=5) for s in stamps):
+                raise Failed(f"as mensagens no trace não têm a data e a hora atuais: {stamps}")
+            return
+    raise Failed("o Jaeger não tem as mensagens enviadas ao modelo (a aplicação está em development?)")
+
+
+# Roda dentro do contêiner app, na rede do compose: o Collector não publica porta no host.
+SEND_OTLP = """
+import sys, urllib.request
+urllib.request.urlopen(urllib.request.Request("http://otel-collector:4318/v1/traces", sys.stdin.buffer.read(),
+                                              {"Content-Type": "application/json"}), timeout=10)
+"""
+
+
+def otlp_attributes(values: dict) -> list[dict]:
+    def any_value(value):
+        if isinstance(value, list):
+            return {"arrayValue": {"values": [any_value(v) for v in value]}}
+        return {"stringValue": value}
+    return [{"key": key, "value": any_value(value)} for key, value in values.items()]
+
+
+def synthetic_span() -> None:
+    """Envia ao Collector um span com CPF e salário onde um conteúdo pode parar e confere o que chegou ao Jaeger."""
+    data = personal_data()
+    cpf, salary = data[0], data[1]
+    digits = re.sub(r"\D", "", cpf)
+    # Depois de uma quebra de linha ou tab, que num JSON vira o texto \n ou \t colado no número.
+    text = f"CPF: {cpf}\nCPF sem pontos:\n{digits}\n\t{digits}\nSalário: R$ {salary}\nganho {salary} por mês"
+    # Abaixo de 1.000 só a regra da palavra "salário" alcança; a outra é um valor sem centavos.
+    text += "\nsalário de R$ 987,65\nSalário:\nR$\n876,54\ntotal R$\n2.345"
+    trace_id, marker = os.urandom(16).hex(), "span-sintetico-" + os.urandom(4).hex()
+    now = time.time_ns()
+    span = {
+        "traceId": trace_id, "spanId": os.urandom(8).hex(), "kind": 1, "name": f"{marker} {cpf}",
+        "startTimeUnixNano": str(now), "endTimeUnixNano": str(now + 1),
+        "attributes": otlp_attributes({"test.text": text, "test.list": [text],
+                                       "test.json": json.dumps({"content": text}, ensure_ascii=False),
+                                       "test.json_ascii": json.dumps({"content": text})}),
+        "events": [{"name": f"exception {cpf}", "timeUnixNano": str(now),
+                    "attributes": otlp_attributes({"exception.message": text,
+                                                   "exception.stacktrace": "Traceback\n" + text})}],
+        "status": {"code": 2, "message": text},
+    }
+    # Sem eventos, como a maioria dos spans: a redação não pode depender de o span ter um.
+    plain = {key: value for key, value in span.items() if key not in ("events", "status")}
+    plain["spanId"] = os.urandom(8).hex()
+    body = {"resourceSpans": [{"resource": {"attributes": otlp_attributes({"service.name": SERVICE,
+                                                                           "test.resource": text})},
+                               "scopeSpans": [{"spans": [span, plain]}]}]}
+    sent = subprocess.run(["docker", "compose", "exec", "-T", "app", "python", "-c", SEND_OTLP],
+                          input=json.dumps(body).encode(), cwd=ROOT, capture_output=True, timeout=60)
+    if sent.returncode:
+        raise Broken(f"não foi possível enviar ao Collector: {sent.stderr.decode(errors='replace').strip()[-300:]}")
+
+    deadline = time.monotonic() + 30
+    while True:
+        status, answer = request("GET", f"{JAEGER}/api/traces/{trace_id}", accept=(200, 404))
+        if status == 200 and answer.get("data") and len(answer["data"][0]["spans"]) == 2:
+            break
+        if time.monotonic() > deadline:
+            raise Broken("o span sintético não chegou ao Jaeger")
+        time.sleep(1)
+    texts = list(strings(answer["data"]))
+    if not any(marker in text for text in texts):
+        raise Broken("o trace no Jaeger não é o do span sintético")
+    forbidden = [cpf, digits, salary, "987,65", "876,54", "2.345"]
+    found = [value for value in forbidden if any(value in text for text in texts)]
+    if found:
+        raise Failed("o Collector deixou passar " + ", ".join(found))
 
 
 # --- passos ---
+
+def compose(*args: str) -> None:
+    done = subprocess.run(["docker", "compose", *args], cwd=ROOT, capture_output=True, timeout=120)
+    if done.returncode:
+        raise Broken(f"docker compose {' '.join(args)}: {done.stderr.decode(errors='replace').strip()[-300:]}")
+
+
+def provoke_error(step: dict) -> None:
+    """Para o hr-fake, faz uma pergunta pessoal e confere que o trace não leva o conteúdo da exceção."""
+    before = span_ids(settled_traces())
+    req = urllib.request.Request(f"{APP}/ask", data=json.dumps({"question": step["question"]}).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {step['provoke_error']}"})
+    try:
+        compose("stop", "hr-fake")
+        try:
+            with urllib.request.urlopen(req, timeout=40) as response:
+                status = response.status
+        except urllib.error.HTTPError as error:
+            status = error.code
+        except OSError as error:
+            raise Broken(f"o /ask não respondeu: {error}") from error
+    finally:
+        compose("up", "-d", "--wait", "hr-fake")
+    if status != 500:
+        raise Broken(f"pré-condição: não provocou erro na aplicação (HTTP {status})")
+
+    deadline = time.monotonic() + 30
+    while not span_ids(traces()) - before:
+        if time.monotonic() > deadline:
+            raise Broken("pré-condição: nenhum span novo no Jaeger depois do erro")
+        time.sleep(1)
+    spans = [s for trace in settled_traces() for s in trace["spans"] if s["spanID"] not in before]
+    failed = [(s, {t["key"]: t["value"] for t in s["tags"]}) for s in spans]
+    failed = [(s, tags) for s, tags in failed if tags.get("otel.status_code") == "ERROR"]
+    if not failed:
+        raise Broken("pré-condição: nenhum span marcado com erro no Jaeger")
+    found = set()
+    for span, tags in failed:
+        found.update(f["key"] for log in span["logs"] for f in log["fields"]
+                     if f["key"] in ("exception.message", "exception.stacktrace"))
+        # Sem conteúdo, a mensagem de status é no máximo o nome do tipo.
+        if not re.fullmatch(r"[\w.]*", tags.get("otel.status_description", "")):
+            found.add("mensagem de status")
+    if found:
+        raise Failed("o trace do erro leva o conteúdo da exceção: " + ", ".join(sorted(found)))
+
 
 def document_url(doc_id: str = "") -> str:
     return f"{APP}/admin/documents" + (f"/{doc_id}" if doc_id else "")
@@ -281,6 +423,10 @@ def run_step(step: dict, altered: set) -> None:
         request("POST", f"{PROVIDER if step['reset'] == 'provider' else HR}/admin/reset")
     elif "calls" in step:
         run_calls(step)
+    elif "synthetic_span" in step:
+        synthetic_span()
+    elif "provoke_error" in step:
+        provoke_error(step)
     else:
         raise Broken(f"passo desconhecido: {step}")
 
@@ -309,13 +455,14 @@ def restore(steps: list[dict], altered: set) -> None:
         raise Broken("falha ao restaurar o estado: " + "; ".join(problems))
 
 
-def load_items() -> list[dict]:
+def load_items(development: bool) -> list[dict]:
     items = []
-    for line in (EVALS / "golden.jsonl").read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            golden = json.loads(line)
-            items.append({"id": golden["id"], "golden": golden})
-    for name in ITEM_FILES:
+    if not development:
+        for line in (EVALS / "golden.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                golden = json.loads(line)
+                items.append({"id": golden["id"], "golden": golden})
+    for name in ["development"] if development else ITEM_FILES:
         for line in (EVALS / "items" / f"{name}.jsonl").read_text(encoding="utf-8").splitlines():
             if line.strip():
                 items.append(json.loads(line))
@@ -360,10 +507,21 @@ def run_item(item: dict) -> tuple[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Suíte de avaliação do assistente.")
     parser.add_argument("--output", type=Path, help="arquivo do relatório (padrão: evals/reports/<data>.json)")
+    parser.add_argument("--development", action="store_true",
+                        help="roda os itens de items/development.jsonl (aplicação em APP_ENV=development)")
     args = parser.parse_args()
     started = datetime.now(timezone.utc)
     output = args.output or EVALS / "reports" / f"{started:%Y%m%dT%H%M%SZ}.json"
-    items = load_items()
+    items = load_items(args.development)
+
+    # Depois de recriar o app (troca de APP_ENV), a borda leva até 10 s para reencontrá-lo.
+    if args.development:
+        for _ in range(15):
+            try:
+                request("GET", f"{APP}/health")
+                break
+            except Broken:
+                time.sleep(2)
 
     for url in (PROVIDER, HR):
         try:

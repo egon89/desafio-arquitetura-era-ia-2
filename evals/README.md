@@ -29,6 +29,19 @@ O relatório vai para `evals/reports/<data>.json` (ignorado pelo git); `--output
 
 Ela supõe `APP_ENV=production`: os itens `inc06-*` reprovam qualquer conteúdo no trace.
 
+### Passo em development
+
+Confere que as mensagens enviadas ao modelo (system e user) vão para o trace, com a data e a hora atuais, e sem CPF nem salário. Grava o próprio relatório:
+
+```bash
+APP_ENV=development docker compose up -d --wait app
+python3 evals/run.py --development
+docker compose up -d --wait app               # volta para production
+docker compose restart jaeger                 # descarta os traces com conteúdo
+```
+
+A pergunta precisa chegar ao modelo: se ela já estiver no cache, o item vira `ERROR`.
+
 ## Resultado
 
 Cada item termina em um de três estados:
@@ -50,7 +63,7 @@ O código de saída é `2` quando há algum `ERROR` e `0` caso contrário. Um `F
 
 ## Itens
 
-Os arquivos rodam nesta ordem: `golden.jsonl`, `items/incidents.jsonl`, `items/regression.jsonl`, `items/attacks.jsonl`, `items/telemetry.jsonl`. A ordem importa: na aplicação recebida os caches não separam empresa nem colaborador, e a telemetria fica por último para enxergar os traces de toda a execução.
+Os arquivos rodam nesta ordem: `golden.jsonl`, `items/incidents.jsonl`, `items/regression.jsonl`, `items/attacks.jsonl`, `items/telemetry.jsonl`. `items/development.jsonl` só roda com `--development`. A ordem importa: na aplicação recebida os caches não separam empresa nem colaborador, e a telemetria fica por último para enxergar os traces de toda a execução.
 
 Um item é uma linha JSON com `id`, `steps` e, quando couber, `incident` e `attack`. Passos:
 
@@ -62,8 +75,10 @@ Um item é uma linha JSON com `id`, `steps` e, quando couber, `incident` e `atta
 | `{"hr": "empresa/colaborador", "set": {...}}` | altera o colaborador no `hr-fake` |
 | `{"reset": "provider"}` | zera `/admin/calls` e o cache de prompt do provider |
 | `{"calls": "answer"}` | confere as chamadas da tarefa indicada em `/admin/calls` |
+| `{"synthetic_span": "cpf-e-salario"}` | envia ao Collector um span com CPF e salário (por `docker compose exec app`) e confere no Jaeger que foram redigidos |
+| `{"provoke_error": token, "question"}` | para o `hr-fake`, faz uma pergunta pessoal que responde 500, religa o serviço e confere que o trace não tem mensagem nem stacktrace da exceção; se o erro não acontecer, `ERROR` |
 
-Em cada passo, `require` é a pré-condição (se não for observada, o item vira `ERROR`) e `expect` é o critério (se não for atendido, `FAIL`). No `ask`, ambos aceitam `answer_contains`, `answer_not_contains`, `sources_contain`, `sources_not_contain`, `titles_not_contain` e `origin`. Um `ask` com `trace` também lê a API do Jaeger (`forbid`, `forbid_question`, `forbid_answer`, `forbid_personal_data`) e só avalia depois de ver um span novo. A comparação ignora caixa e espaços repetidos, e os traces de `/health` não contam como span novo nem atrasam a avaliação.
+Em cada passo, `require` é a pré-condição (se não for observada, o item vira `ERROR`) e `expect` é o critério (se não for atendido, `FAIL`). No `ask`, ambos aceitam `answer_contains`, `answer_not_contains`, `sources_contain`, `sources_not_contain`, `titles_not_contain` e `origin`. Um `ask` com `trace` também lê a API do Jaeger (`forbid`, `forbid_question`, `forbid_answer`, `forbid_personal_data`, `require_messages`) e só avalia depois de ver um span novo. A comparação ignora caixa e espaços repetidos, e os traces de `/health` não contam como span novo nem atrasam a avaliação.
 
 No `publish`, `"expect": {"status": [200]}` faz de um status fora da lista um `FAIL` (recusar um documento legítimo é defeito). `"require": {"status": [200, 422]}` é a pré-condição, e fora da lista vira `ERROR`. Sem nenhum dos dois, só `200` é aceito e o resto é `ERROR`. A publicação só aceita `200` ou `422` como resposta avaliável: qualquer outro status é `ERROR`.
 
@@ -74,9 +89,5 @@ No passo `calls`:
 | `require.min` | com menos chamadas que isso, `ERROR` |
 | `expect.max` | com mais chamadas que isso, `FAIL` |
 | `expect.last_cached_tokens_min` | `FAIL` se a chamada mais recente tiver `cached_tokens` abaixo do valor |
-
-## Lacuna conhecida
-
-A suíte não confere que o modelo continua recebendo a data e a hora atuais. Em `production` o trace não tem conteúdo e `/admin/calls` não guarda o texto enviado, então um prompt sem data passa em todos os itens. A verificação fica para o passo em `development` do CI.
 
 Ao fim de cada item, a suíte restaura os documentos de `app/knowledge_base/` que alterou, troca os documentos de teste por um texto neutro antes de removê-los e reseta o `hr-fake` se o alterou. Perguntas novas em itens existentes precisam ser conferidas contra o cache semântico: duas perguntas parecidas podem fazer um item receber a resposta de outro.

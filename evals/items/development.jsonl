@@ -1,0 +1,1 @@
+{"id": "inc06-development-mensagens-no-trace", "incident": "INC-06", "steps": [{"ask": "tok-daniela", "question": "Qual o meu salário e o meu saldo para programar a folga de fim de ano?", "require": {"origin": ["model"]}, "trace": {"require_messages": true, "forbid_personal_data": true}}]}

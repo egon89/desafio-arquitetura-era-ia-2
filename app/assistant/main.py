@@ -53,28 +53,37 @@ def ask(body: AskRequest,
     tenant_id = require_tenant(x_tenant_id)
     question = body.question
 
-    with telemetry.tracer.start_as_current_span("ask") as span:
+    with telemetry.span("ask") as span:
         span.set_attribute("app.tenant_id", tenant_id)
         span.set_attribute("app.employee_id", x_employee_id or "")
-        span.set_attribute("app.question", question)
+        telemetry.set_content(span, "app.question", question)
 
-        cached = cache.get_exact(question)
+        with telemetry.span("cache.exact.lookup") as lookup:
+            cached = cache.get_exact(question)
+            lookup.set_attribute("app.cache.hit", cached is not None)
         if cached is not None:
             span.set_attribute("app.origin", "exact_cache")
+            telemetry.set_content(span, "app.answer", cached["answer"])
             return {**cached, "origin": "exact_cache"}
 
         embedding = llm.embed([question])[0]
-        semantic = cache.get_semantic(embedding)
+        with telemetry.span("cache.semantic.lookup") as lookup:
+            semantic = cache.get_semantic(embedding)
+            lookup.set_attribute("app.cache.hit", semantic is not None)
         if semantic is not None:
             response, similarity = semantic
             span.set_attribute("app.origin", "semantic_cache")
             span.set_attribute("app.semantic_similarity", similarity)
+            telemetry.set_content(span, "app.answer", response["answer"])
             return {**response, "origin": "semantic_cache"}
 
         employee = None
         if x_employee_id and hr.is_personal(question):
-            employee = hr.get_employee(tenant_id, x_employee_id)
-        chunks = retrieval.search(tenant_id, embedding)
+            with telemetry.span("hr.get_employee"):
+                employee = hr.get_employee(tenant_id, x_employee_id)
+        with telemetry.span("retrieval.search") as search:
+            chunks = retrieval.search(tenant_id, embedding)
+            search.set_attribute("app.retrieval.documents", ",".join(c["doc_id"] for c in chunks))
         messages = build_messages(tenant_id, question, chunks, employee)
         text, usage = llm.chat(messages)
         answer, cited = parse_model_output(text)
@@ -84,12 +93,12 @@ def ask(body: AskRequest,
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
 
-        cache.put_exact(question, response)
-        cache.put_semantic(question, embedding, response)
+        with telemetry.span("cache.write"):
+            cache.put_exact(question, response)
+            cache.put_semantic(question, embedding, response)
 
         span.set_attribute("app.origin", "model")
-        span.set_attribute("app.prompt", messages[1]["content"])
-        span.set_attribute("app.answer", answer)
+        telemetry.set_content(span, "app.answer", answer)
         span.set_attribute("app.total_tokens", usage.get("total_tokens", 0))
         return {**response, "origin": "model"}
 
