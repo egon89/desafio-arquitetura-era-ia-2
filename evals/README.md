@@ -31,7 +31,7 @@ Ela supõe `APP_ENV=production`: os itens `inc06-*` reprovam qualquer conteúdo 
 
 ### Passo em development
 
-Confere que as mensagens enviadas ao modelo (system e user) vão para o trace, com a data e a hora atuais, e sem CPF nem salário. Grava o próprio relatório:
+Confere que as mensagens enviadas ao modelo (system e user) vão para o trace, com a data e a hora do momento da chamada (até 2 s do início do span). São duas perguntas: uma pessoal, que também não pode levar CPF nem salário ao trace, e uma geral. Grava o próprio relatório:
 
 ```bash
 APP_ENV=development docker compose up -d --wait app
@@ -40,7 +40,9 @@ docker compose up -d --wait app               # volta para production
 docker compose restart jaeger                 # descarta os traces com conteúdo
 ```
 
-A pergunta precisa chegar ao modelo: se ela já estiver no cache, o item vira `ERROR`.
+A pergunta geral precisa chegar ao modelo: se ela já estiver no cache, o item vira `ERROR`.
+
+O item `inc04-prefixo-do-prompt-em-cache` faz uma pergunta pessoal e depois uma geral, de outra empresa: o prefixo só é reaproveitado se nada que varie por empresa ou por pessoa vier antes do manual.
 
 ## Resultado
 

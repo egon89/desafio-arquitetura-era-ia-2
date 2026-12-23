@@ -236,8 +236,11 @@ def check_messages(data: list[dict], before: set[str], question: str) -> None:
             stamps = re.findall(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?[+-]\d{2}:\d{2}",
                                 " ".join(messages.values()))
             now = datetime.now(timezone.utc)
-            if not any(abs(now - datetime.fromisoformat(s)) < timedelta(minutes=5) for s in stamps):
-                raise Failed(f"as mensagens no trace não têm a data e a hora atuais: {stamps}")
+            # O início do span (mesmo relógio da aplicação) pega uma data calculada só na subida.
+            sent = datetime.fromtimestamp(span["startTime"] / 1_000_000, timezone.utc)
+            if not any(abs(now - d) < timedelta(minutes=5) and abs(sent - d) < timedelta(seconds=2)
+                       for d in map(datetime.fromisoformat, stamps)):
+                raise Failed(f"as mensagens no trace não têm a data e a hora da chamada ({sent.isoformat()}): {stamps}")
             return
     raise Failed("o Jaeger não tem as mensagens enviadas ao modelo (a aplicação está em development?)")
 
