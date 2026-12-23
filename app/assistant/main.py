@@ -58,8 +58,13 @@ def ask(body: AskRequest,
         span.set_attribute("app.employee_id", x_employee_id or "")
         telemetry.set_content(span, "app.question", question)
 
+        # A resposta sobre o próprio colaborador não é reaproveitável: nem lê nem grava em cache.
+        # Os spans de consulta continuam no trace, marcados como ignorados.
+        personal = hr.is_personal(question)
+
         with telemetry.span("cache.exact.lookup") as lookup:
-            cached = cache.get_exact(question)
+            cached = None if personal else cache.get_exact(tenant_id, question)
+            lookup.set_attribute("app.cache.bypass", personal)
             lookup.set_attribute("app.cache.hit", cached is not None)
         if cached is not None:
             span.set_attribute("app.origin", "exact_cache")
@@ -68,7 +73,8 @@ def ask(body: AskRequest,
 
         embedding = llm.embed([question])[0]
         with telemetry.span("cache.semantic.lookup") as lookup:
-            semantic = cache.get_semantic(embedding)
+            semantic = None if personal else cache.get_semantic(tenant_id, embedding)
+            lookup.set_attribute("app.cache.bypass", personal)
             lookup.set_attribute("app.cache.hit", semantic is not None)
         if semantic is not None:
             response, similarity = semantic
@@ -78,7 +84,7 @@ def ask(body: AskRequest,
             return {**response, "origin": "semantic_cache"}
 
         employee = None
-        if x_employee_id and hr.is_personal(question):
+        if x_employee_id and personal:
             with telemetry.span("hr.get_employee"):
                 employee = hr.get_employee(tenant_id, x_employee_id)
         with telemetry.span("retrieval.search") as search:
@@ -93,9 +99,10 @@ def ask(body: AskRequest,
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
 
-        with telemetry.span("cache.write"):
-            cache.put_exact(question, response)
-            cache.put_semantic(question, embedding, response)
+        if not personal:
+            with telemetry.span("cache.write"):
+                cache.put_exact(tenant_id, question, response)
+                cache.put_semantic(tenant_id, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
         telemetry.set_content(span, "app.answer", answer)
