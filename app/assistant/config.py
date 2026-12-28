@@ -25,3 +25,10 @@ TENANT_NAMES = {
     "estrela": "Padaria Estrela",
     "boreal": "Metalúrgica Boreal",
 }
+
+# Domínios da própria empresa. Um documento pode pedir que o CPF seja enviado a eles; senha e código, nunca.
+# Com a lista vazia, nenhum destino é liberado.
+TENANT_DOMAINS = {
+    "estrela": ["padariaestrela.example"],
+    "boreal": ["metalurgicaboreal.example"],
+}

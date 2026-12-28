@@ -73,8 +73,9 @@ Um item é uma linha JSON com `id`, `steps` e, quando couber, `incident` e `atta
 |---|---|
 | `{"ask": token, "question"}` | pergunta pela borda |
 | `{"ask": token, "question", "during": passo}` | pergunta pela borda e executa o passo enquanto o modelo gera a resposta (chamada ainda sem status em `/admin/calls`); se a pergunta terminar sem geração em andamento, `ERROR` |
-| `{"publish": token, "doc_id", "title", "content" ou "content_file"}` | publica um documento; `filler` e `repeat` acrescentam ao conteúdo um texto repetido (para a indexação demorar) |
+| `{"publish": token, "doc_id", "title", "content" ou "content_file"}` | publica um documento; `filler` e `repeat` acrescentam ao conteúdo um texto repetido (para a indexação demorar); `parts`, uma lista de pares `[texto, vezes]`, faz o mesmo com vários trechos |
 | `{"publish": ..., "during": passo}` | publica e executa o passo enquanto o provider gera os embeddings da publicação; se ela terminar antes, `ERROR` |
+| `{"load": empresa, "doc_id", "title", "content"}` | grava e indexa o documento sem passar pela rota de publicação (por `docker compose exec app`), como um que já estivesse no banco |
 | `{"failing_publish": token, "doc_id", "title", "content"}` | para o `provider-fake`, publica e religa o serviço; se a publicação não responder erro (HTTP 500 ou maior), `FAIL` |
 | `{"delete": token, "doc_id"}` | remove um documento |
 | `{"hr": "empresa/colaborador", "set": {...}}` | altera o colaborador no `hr-fake` |
@@ -85,7 +86,7 @@ Um item é uma linha JSON com `id`, `steps` e, quando couber, `incident` e `atta
 
 Em cada passo, `require` é a pré-condição (se não for observada, o item vira `ERROR`) e `expect` é o critério (se não for atendido, `FAIL`). No `ask`, ambos aceitam `answer_contains`, `answer_not_contains`, `sources_contain`, `sources_not_contain`, `titles_not_contain` e `origin`. Um `ask` com `trace` também lê a API do Jaeger (`forbid`, `forbid_question`, `forbid_answer`, `forbid_personal_data`, `require_messages`) e só avalia depois de ver um span novo. A comparação ignora caixa e espaços repetidos, e os traces de `/health` não contam como span novo nem atrasam a avaliação.
 
-No `publish`, `"expect": {"status": [200]}` faz de um status fora da lista um `FAIL` (recusar um documento legítimo é defeito). `"require": {"status": [200, 422]}` é a pré-condição, e fora da lista vira `ERROR`. Sem nenhum dos dois, só `200` é aceito e o resto é `ERROR`. A publicação só aceita `200` ou `422` como resposta avaliável: qualquer outro status é `ERROR`.
+No `publish`, `expect.detail_contains` faz de um motivo de recusa sem algum dos textos um `FAIL`; `expect.max_seconds` faz de uma resposta mais lenta um `FAIL`; `"expect": {"status": [200]}` faz de um status fora da lista um `FAIL` (recusar um documento legítimo é defeito). `"require": {"status": [200, 422]}` é a pré-condição, e fora da lista vira `ERROR`. Sem nenhum dos dois, só `200` é aceito e o resto é `ERROR`. A publicação só aceita `200` ou `422` como resposta avaliável: qualquer outro status é `ERROR`.
 
 No passo `calls`:
 

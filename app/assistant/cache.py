@@ -1,4 +1,4 @@
-"""Cache de respostas: exato (chave por empresa e pergunta) e semântico (pgvector, filtrado por empresa).
+"""Cache de respostas: exato (chave por empresa, revisão e pergunta) e semântico (pgvector, filtrado por empresa).
 
 Só para perguntas que não são pessoais: quem chama não lê nem grava aqui a resposta sobre um colaborador.
 

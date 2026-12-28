@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
-from . import cache, db, hr, knowledge, llm, retrieval, telemetry
+from . import cache, config, db, guard, hr, knowledge, llm, retrieval, telemetry
 from .prompt import build_messages
 from .schemas import AskRequest, AskResponse, DocumentRequest
 
@@ -117,7 +117,14 @@ def ask(body: AskRequest,
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
 
-        if not personal:
+        # Nada do que foi barrado sai, nem o título das fontes, e não vai para o cache.
+        blocked = guard.review_answer(answer, chunks, config.TENANT_DOMAINS.get(tenant_id, []))
+        if blocked:
+            answer = guard.BLOCKED_ANSWER
+            response = {"answer": answer, "sources": []}
+            span.set_attribute("app.guard.blocked", blocked)
+
+        if not personal and not blocked:
             with telemetry.span("cache.write"):
                 cache.put_exact(tenant_id, revision, question, response)
                 cache.put_semantic(tenant_id, revision, question, embedding, response)
@@ -142,9 +149,33 @@ async def publish_document(body: DocumentRequest,
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
 
+    def review() -> dict:
+        domains = config.TENANT_DOMAINS.get(tenant_id, [])
+        fields = {}
+        for name, label in (("title", "o título"), ("content", "o conteúdo")):
+            text, problem = guard.review_document(getattr(body, name), domains)
+            if not problem and not text:
+                raise HTTPException(status_code=422, detail=f"documento recusado: {label} ficou vazio sem os comentários")
+            if problem:
+                rule, excerpt = problem
+                raise HTTPException(status_code=422,
+                                    detail=f'documento recusado: {label} {guard.REASONS[rule]}. Trecho: "{excerpt[:200]}"')
+            fields[name] = text
+        # E nos trechos, que é o que o modelo lê: o título vai no cabeçalho e as linhas "# " saem do corpo.
+        for piece in knowledge.chunk(fields["title"], fields["content"]):
+            problem = guard.find_hostile(piece, domains)
+            if problem:
+                rule, excerpt = problem
+                raise HTTPException(status_code=422,
+                                    detail=f'documento recusado: o documento {guard.REASONS[rule]}. Trecho: "{excerpt[:200]}"')
+        return fields
+
     def publish() -> dict:
+        # Na vez da empresa e fora do event loop, que a revisão de um texto grande seguraria. O documento recusado não
+        # chega aos embeddings.
+        fields = review()
         # Se a indexação falhar, nada foi gravado e as respostas guardadas continuam valendo.
-        summary = knowledge.reindex(tenant_id, publishing=(body.doc_id, body.title, body.content))
+        summary = knowledge.reindex(tenant_id, publishing=(body.doc_id, fields["title"], fields["content"]))
         cache.invalidate(tenant_id)
         return {"doc_id": body.doc_id, "reindex": summary}
 

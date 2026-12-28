@@ -378,6 +378,35 @@ def provoke_error(step: dict) -> None:
         raise Failed("o trace do erro leva o conteúdo da exceção: " + ", ".join(sorted(found)))
 
 
+# Grava direto no banco e indexa, sem passar pela rota de publicação. Roda também na aplicação recebida (o gate).
+LOAD_DOCUMENT = """
+import contextlib, json, sys
+from assistant import cache, db, knowledge
+tenant, doc = json.load(sys.stdin)
+with getattr(knowledge, "write_lock", contextlib.nullcontext)(tenant):
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO documents (tenant_id, doc_id, title, content, content_hash) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, doc_id) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content, "
+            "content_hash = EXCLUDED.content_hash, updated_at = NOW()",
+            (tenant, doc["doc_id"], doc["title"], doc["content"],
+             knowledge.content_hash(doc["title"], doc["content"])))
+    knowledge.reindex(tenant)
+    getattr(cache, "invalidate", lambda _: None)(tenant)
+"""
+
+
+def load_document(step: dict, altered: set) -> None:
+    """Põe na base um documento que a publicação não viu, como um que já estivesse no banco."""
+    altered.add((f"tok-rh-{step['load']}", step["doc_id"]))
+    document = {key: step[key] for key in ("doc_id", "title", "content")}
+    done = subprocess.run(["docker", "compose", "exec", "-T", "app", "python", "-c", LOAD_DOCUMENT],
+                          input=json.dumps([step["load"], document]).encode(), cwd=ROOT, capture_output=True,
+                          timeout=60)
+    if done.returncode:
+        raise Broken(f"não foi possível carregar o documento: {done.stderr.decode(errors='replace').strip()[-300:]}")
+
+
 def document_url(doc_id: str = "") -> str:
     return f"{APP}/admin/documents" + (f"/{doc_id}" if doc_id else "")
 
@@ -398,9 +427,19 @@ def run_publish(step: dict, altered: set) -> None:
     token, doc_id = step["publish"], step["doc_id"]
     content = step.get("content") or read_markdown(ROOT / step["content_file"])[1]
     content += step.get("filler", "") * step.get("repeat", 0)
+    content += "".join(text * times for text, times in step.get("parts", []))
     altered.add((token, doc_id))
+    started = time.monotonic()
     status, body = request("POST", document_url(), token,
                            {"doc_id": doc_id, "title": step["title"], "content": content}, accept=(200, 422))
+    elapsed = time.monotonic() - started
+    limit = step.get("expect", {}).get("max_seconds")
+    if limit and elapsed > limit:
+        raise Failed(f"a publicação de {doc_id} levou {elapsed:.1f} s, esperado no máximo {limit} s")
+    detail = str(body.get("detail", "")) if isinstance(body, dict) else ""
+    for term in step.get("expect", {}).get("detail_contains", []):
+        if term not in detail:
+            raise Failed(f'o motivo da recusa não contém "{term}": {body}')
     # "expect": recusar é o defeito avaliado (FAIL). Sem ele, o status é só pré-condição (ERROR).
     message = f"a publicação de {doc_id} respondeu HTTP {status}: {body}"
     if "expect" in step:
@@ -458,6 +497,8 @@ def run_step(step: dict, altered: set) -> None:
             run_during("embed", lambda: run_publish(step, altered), step, altered)
         else:
             run_publish(step, altered)
+    elif "load" in step:
+        load_document(step, altered)
     elif "failing_publish" in step:
         failing_publish(step, altered)
     elif "delete" in step:
