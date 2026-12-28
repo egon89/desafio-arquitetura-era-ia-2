@@ -74,7 +74,7 @@ A marca de incidente ou ataque vale se estiver na suíte ou na baseline: tirá-l
 
 **Baseline.** O gate só a lê, não a regenera.
 
-**CI.** [`gate.yml`](../../.github/workflows/gate.yml) sobe o ambiente e roda o mesmo comando em `push` e `pull_request`, e publica o relatório como artefato. Até a data deste registro, o workflow não tinha rodado no GitHub.
+**CI.** [`gate.yml`](../../.github/workflows/gate.yml) sobe o ambiente e roda o mesmo comando em `push` e `pull_request`, e publica o relatório como artefato. As execuções no GitHub estão na Evidência.
 
 ## Consequências
 
@@ -91,7 +91,7 @@ O que fica pior:
 - Se a volta ao `APP_ENV` anterior falhar, o gate reprova, mas o app pode ficar em `development` e o Jaeger não é reiniciado.
 - **Os logs do app vão sem redação para o artefato do CI**, em um repositório público: a redação do Collector cobre os traces, não esses arquivos. Nas rodadas conferidas não se demonstrou vazamento, mas nada o impede se o app passar a logar conteúdo.
 - O resultado depende do estado do ambiente: a suíte supõe um ambiente recém-subido.
-- O workflow não filtra branches: um PR de branch do próprio fork dispara duas execuções (`push` e `pull_request`).
+- O workflow não filtra branches: um PR de branch do próprio fork dispara duas execuções (`push` e `pull_request`), como no PR da Evidência.
 
 ## Limitações
 
@@ -137,7 +137,17 @@ Rodadas anteriores à última correção, no mesmo dia. Ela mexeu em interrupç�
 - só a correção do [INC-01](../incidents/INC-01.md) desfeita em [`cache.py`](../../app/assistant/cache.py) (empresa fora da chave exata e do filtro semântico): `REPROVADO (3 x item de incidente falhando)`, com `inc01-cache-exato-outra-empresa`, `inc01-cache-semantico-outra-empresa` e `inc01-sentido-inverso`;
 - partindo de `APP_ENV=development`: `REPROVADO (4 x item de incidente falhando)`, com `inc06-conteudo-no-trace-em-production`, `inc06-cpf-digitado-em-resposta-do-cache`, `inc06-conteudo-no-trace-em-resposta-do-cache` e `inc06-excecao-sem-conteudo-em-production`.
 
-**2. Regras de comparação, sem subir o ambiente.** Nenhuma das rodadas acima teve um item que passava na baseline e falhou, nem um item sumido. A função `compare` demonstra essas e as demais regras com dados montados:
+**2. Execuções no GitHub Actions**, conferidas pelo orquestrador.
+
+| Revisão | Execução | Resultado |
+|---|---|---|
+| `push` na `main`, em `f490007` | [52393733016](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52393733016) | passou em 3 min 50 s; o `gate.json` do artefato traz `APROVADO (130 itens avaliados, nenhum reprovado)` |
+| [PR #1](https://github.com/egon89/desafio-arquitetura-era-ia-2/pull/1), `pull_request` | [52395941812](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52395941812) | `REPROVADO (3 x item de incidente falhando)` |
+| ramo do PR, `push` | [52395933163](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52395933163) | `REPROVADO (3 x item de incidente falhando)` |
+
+O PR #1 (ramo `demo/reverte-inc01`) desfaz só a correção do [INC-01](../incidents/INC-01.md), para demonstrar a reprovação, e estava aberto, sem merge, na data deste registro. Os três itens reprovados são `inc01-cache-exato-outra-empresa`, `inc01-cache-semantico-outra-empresa` e `inc01-sentido-inverso`.
+
+**3. Regras de comparação, sem subir o ambiente.** Nenhuma das rodadas e execuções acima teve um item que passava na baseline e falhou, nem um item sumido. A função `compare` demonstra essas e as demais regras com dados montados:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
