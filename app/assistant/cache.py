@@ -38,7 +38,7 @@ def invalidate(tenant_id: str) -> None:
 
 def exact_key(tenant_id: str, revision: int, question: str) -> str:
     # A pergunta normalizada não tem quebra de linha, então o separador não se confunde com ela.
-    return hashlib.sha256(f"{tenant_id}\n{revision}\n{normalize(question)}".encode()).hexdigest()
+    return hashlib.sha256(f"{revision}\n{normalize(question)}".encode()).hexdigest()
 
 
 def get_exact(tenant_id: str, revision: int, question: str) -> dict | None:
@@ -61,8 +61,8 @@ def get_semantic(tenant_id: str, revision: int, embedding: list[float]) -> tuple
     with db.connect() as conn:
         row = conn.execute(
             "SELECT response, 1 - (embedding <=> %s::vector) AS similarity FROM semantic_cache "
-            "WHERE tenant_id = %s AND revision = %s ORDER BY embedding <=> %s::vector LIMIT 1",
-            (db.vector_literal(embedding), tenant_id, revision, db.vector_literal(embedding)),
+            "WHERE revision = %s ORDER BY embedding <=> %s::vector LIMIT 1",
+            (db.vector_literal(embedding), revision, db.vector_literal(embedding)),
         ).fetchone()
     if row and row[1] >= config.SEMANTIC_CACHE_THRESHOLD:
         return row[0], float(row[1])
