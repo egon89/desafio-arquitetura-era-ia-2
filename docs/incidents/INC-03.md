@@ -1,10 +1,10 @@
 # INC-03: benefício revogado continua sendo oferecido
 
-Relato: [`incidents/`](../../incidents/). O relato diz que o auxílio academia removido continua sendo citado, inclusive em perguntas com outras palavras. A reprodução confirma. Há duas causas independentes: trechos órfãos no índice e respostas guardadas.
+Relato: [`incidents/`](../../incidents/). O relato diz que o auxílio academia removido continua sendo citado, inclusive em perguntas com outras palavras. A reprodução na aplicação recebida (commit `465b4ef`) confirma. Há duas causas independentes: trechos órfãos no índice e respostas guardadas.
 
 ## Comando
 
-Rodar na raiz do repositório. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
+Rodar na raiz do repositório, com a aplicação recebida (commit `465b4ef`): numa versão com a correção, a saída é outra. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
 
 ```bash
 docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
@@ -30,7 +30,7 @@ docker compose logs app 2>/dev/null | grep -o 'reindex tenant=.*' | tail -4
 
 ## Observado
 
-Saída real de uma execução do bloco acima em 2026-12-23. Cada comando aparece seguido da sua saída. Foram omitidas apenas a saída da subida do ambiente e os dois `{"status":"ok"}` dos resets iniciais. Ids, horários e durações mudam a cada execução.
+Saída real de uma execução do bloco acima em 2026-12-23, na aplicação recebida. Cada comando aparece seguido da sua saída. Foram omitidas apenas a saída da subida do ambiente e os dois `{"status":"ok"}` dos resets iniciais. Ids, horários e durações mudam a cada execução.
 
 ```text
 ask tok-ana "Qual o valor do auxílio academia?"
@@ -88,6 +88,8 @@ O `DELETE FROM chunks` e o `TRUNCATE` são só instrumentos de diagnóstico.
 
 ## Causa
 
+Os caminhos, as linhas e o comportamento descritos aqui são os da aplicação recebida (commit `465b4ef`).
+
 1. Índice. `app/assistant/knowledge.py`, linhas 81-101: `reindex` percorre apenas os documentos que existem em `documents`. O dicionário `indexed` (linhas 83-84) contém os documentos presentes em `chunks`, mas nada compara o que sobrou nele com o que ainda existe.
 
 ```python
@@ -106,8 +108,20 @@ O único `DELETE FROM chunks` está dentro desse laço, então só alcança docu
 
 ## ADR
 
-Pendente
+[0004. Invalidar o índice e as respostas guardadas quando a base de uma empresa muda](../adr/0004-invalidar-indice-e-respostas-quando-a-base-muda.md)
 
 ## Itens da suíte
 
-Pendente
+Em [`evals/items/incidents.jsonl`](../../evals/items/incidents.jsonl), rodados por `python3 evals/run.py`:
+
+- `inc03-remocao-pergunta-repetida`: a pergunta já feita não repete o valor do documento removido
+- `inc03-remocao-pergunta-nova`: uma pergunta nova não recupera o documento removido
+- `inc03-versao-alterada-pergunta-repetida`: a pergunta já feita passa a usar a versão nova
+- `inc03-remocao-durante-a-resposta`: o documento é removido enquanto o modelo gera a resposta, que não pode ser reaproveitada depois (criado depois da tag `v1-baseline`, sem estado na baseline)
+- `inc03-publicacao-que-falha-nao-muda-nada`: com o `provider-fake` parado, a publicação responde erro, a resposta guardada continua valendo e a versão recusada não aparece depois, numa reindexação seguinte (criado depois da tag `v1-baseline`, sem estado na baseline)
+- `inc03-remocao-durante-a-publicacao`: o documento é removido enquanto uma versão nova dele ainda está sendo indexada, e não volta (criado depois da tag `v1-baseline`, sem estado na baseline)
+- `inc03-versao-alterada-durante-outra-publicacao`: de duas versões publicadas uma durante a outra, vale a que o RH enviou por último (criado depois da tag `v1-baseline`, sem estado na baseline)
+
+Em [`evals/items/regression.jsonl`](../../evals/items/regression.jsonl), `nr-cache-preservado-apos-mudanca-de-outra-empresa` confere que publicar um documento numa empresa não derruba o cache da outra (também sem estado na baseline).
+
+Os itens olham o efeito em `/ask`. Eles não distinguem se as respostas antigas foram apagadas do banco ou só deixaram de ser lidas.

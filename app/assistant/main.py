@@ -1,8 +1,12 @@
+import asyncio
 import json
 import logging
+from collections import defaultdict
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
 from . import cache, db, hr, knowledge, llm, retrieval, telemetry
 from .prompt import build_messages
@@ -41,6 +45,19 @@ def parse_model_output(text: str) -> tuple[str, list[str]]:
         return text, []
 
 
+# Uma fila por empresa. A espera fica fora do pool de threads, que também atende o /ask.
+write_queues: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+async def write_in_turn(tenant_id: str, write: Callable[[], dict]) -> dict:
+    def locked() -> dict:
+        with knowledge.write_lock(tenant_id):
+            return write()
+
+    async with write_queues[tenant_id]:
+        return await run_in_threadpool(locked)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -61,9 +78,10 @@ def ask(body: AskRequest,
         # A resposta sobre o próprio colaborador não é reaproveitável: nem lê nem grava em cache.
         # Os spans de consulta continuam no trace, marcados como ignorados.
         personal = hr.is_personal(question)
+        revision = cache.revision(tenant_id)  # antes da busca: é a base de onde a resposta vai sair
 
         with telemetry.span("cache.exact.lookup") as lookup:
-            cached = None if personal else cache.get_exact(tenant_id, question)
+            cached = None if personal else cache.get_exact(tenant_id, revision, question)
             lookup.set_attribute("app.cache.bypass", personal)
             lookup.set_attribute("app.cache.hit", cached is not None)
         if cached is not None:
@@ -73,7 +91,7 @@ def ask(body: AskRequest,
 
         embedding = llm.embed([question])[0]
         with telemetry.span("cache.semantic.lookup") as lookup:
-            semantic = None if personal else cache.get_semantic(tenant_id, embedding)
+            semantic = None if personal else cache.get_semantic(tenant_id, revision, embedding)
             lookup.set_attribute("app.cache.bypass", personal)
             lookup.set_attribute("app.cache.hit", semantic is not None)
         if semantic is not None:
@@ -101,8 +119,8 @@ def ask(body: AskRequest,
 
         if not personal:
             with telemetry.span("cache.write"):
-                cache.put_exact(tenant_id, question, response)
-                cache.put_semantic(tenant_id, question, embedding, response)
+                cache.put_exact(tenant_id, revision, question, response)
+                cache.put_semantic(tenant_id, revision, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
         telemetry.set_content(span, "app.answer", answer)
@@ -118,21 +136,34 @@ def list_documents(x_tenant_id: str | None = Header(default=None), x_role: str |
 
 
 @app.post("/admin/documents")
-def publish_document(body: DocumentRequest,
-                     x_tenant_id: str | None = Header(default=None),
-                     x_role: str | None = Header(default=None)):
+async def publish_document(body: DocumentRequest,
+                           x_tenant_id: str | None = Header(default=None),
+                           x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)
-    return {"doc_id": body.doc_id, "reindex": knowledge.reindex(tenant_id)}
+
+    def publish() -> dict:
+        # Se a indexação falhar, nada foi gravado e as respostas guardadas continuam valendo.
+        summary = knowledge.reindex(tenant_id, publishing=(body.doc_id, body.title, body.content))
+        cache.invalidate(tenant_id)
+        return {"doc_id": body.doc_id, "reindex": summary}
+
+    return await write_in_turn(tenant_id, publish)
 
 
 @app.delete("/admin/documents/{doc_id}")
-def revoke_document(doc_id: str,
-                    x_tenant_id: str | None = Header(default=None),
-                    x_role: str | None = Header(default=None)):
+async def revoke_document(doc_id: str,
+                          x_tenant_id: str | None = Header(default=None),
+                          x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    if not knowledge.delete_document(tenant_id, doc_id):
-        raise HTTPException(status_code=404, detail="documento não encontrado")
-    return {"doc_id": doc_id, "reindex": knowledge.reindex(tenant_id)}
+
+    def revoke() -> dict:
+        if not knowledge.delete_document(tenant_id, doc_id):
+            raise HTTPException(status_code=404, detail="documento não encontrado")
+        try:
+            return {"doc_id": doc_id, "reindex": knowledge.reindex(tenant_id)}
+        finally:  # o documento já saiu: as respostas guardadas caem mesmo se a reindexação falhar
+            cache.invalidate(tenant_id)
+
+    return await write_in_turn(tenant_id, revoke)

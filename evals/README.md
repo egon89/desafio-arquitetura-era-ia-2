@@ -72,7 +72,10 @@ Um item é uma linha JSON com `id`, `steps` e, quando couber, `incident` e `atta
 | Passo | Efeito |
 |---|---|
 | `{"ask": token, "question"}` | pergunta pela borda |
-| `{"publish": token, "doc_id", "title", "content" ou "content_file"}` | publica um documento |
+| `{"ask": token, "question", "during": passo}` | pergunta pela borda e executa o passo enquanto o modelo gera a resposta (chamada ainda sem status em `/admin/calls`); se a pergunta terminar sem geração em andamento, `ERROR` |
+| `{"publish": token, "doc_id", "title", "content" ou "content_file"}` | publica um documento; `filler` e `repeat` acrescentam ao conteúdo um texto repetido (para a indexação demorar) |
+| `{"publish": ..., "during": passo}` | publica e executa o passo enquanto o provider gera os embeddings da publicação; se ela terminar antes, `ERROR` |
+| `{"failing_publish": token, "doc_id", "title", "content"}` | para o `provider-fake`, publica e religa o serviço; se a publicação não responder erro (HTTP 500 ou maior), `FAIL` |
 | `{"delete": token, "doc_id"}` | remove um documento |
 | `{"hr": "empresa/colaborador", "set": {...}}` | altera o colaborador no `hr-fake` |
 | `{"reset": "provider"}` | zera `/admin/calls` e o cache de prompt do provider |

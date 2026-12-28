@@ -32,7 +32,7 @@ A resposta sobre política precisa continuar reaproveitável entre colaboradores
 
 ## Decisão
 
-**Empresa na chave.** No cache exato, a chave é o SHA-256 de `empresa\npergunta normalizada` (espaços colapsados, minúsculas). No semântico, `semantic_cache` tem a coluna `tenant_id` e a consulta filtra por ela antes de ordenar por similaridade ([cache.py](../../app/assistant/cache.py), [db.py](../../app/assistant/db.py)).
+**Empresa na chave.** No cache exato, a chave é o SHA-256 de `empresa\nrevisão\npergunta normalizada` (espaços colapsados, minúsculas; a revisão da base foi acrescentada pelo [0004](0004-invalidar-indice-e-respostas-quando-a-base-muda.md)). No semântico, `semantic_cache` tem as colunas `tenant_id` e `revision` e a consulta filtra por elas antes de ordenar por similaridade ([cache.py](../../app/assistant/cache.py), [db.py](../../app/assistant/db.py)).
 
 **Pergunta pessoal fora do cache.** Quando `hr.is_personal(question)` é verdadeiro, [main.py](../../app/assistant/main.py) não consulta nem grava nos dois caches. Os spans `cache.exact.lookup` e `cache.semantic.lookup` continuam no trace, com `app.cache.bypass=true` e `app.cache.hit=false`; o span `cache.write` não é criado.
 
@@ -56,9 +56,9 @@ Piora:
 Limitações e riscos residuais:
 
 - **A detecção é por palavras**: `eu`, `meu`, `minha`, `meus`, `minhas` ([hr.py](../../app/assistant/hr.py)). "Quantos dias de férias tenho?" é tratada como geral: o `hr-fake` não é consultado, a resposta vem só dos documentos e é compartilhada no cache da empresa. A pessoa não recebe o próprio saldo. É perda de utilidade, sem dado de colaborador no cache. Mudar a detecção está fora do escopo do desafio.
-- **A base de documentos não entra na chave e nada apaga as respostas guardadas.** Depois de publicar uma versão nova, a pergunta já feita ainda recebe o valor antigo, por `exact_cache`. É o assunto do [INC-03](../incidents/INC-03.md), com decisão própria, ainda não implementada.
+- A mudança na base de documentos ([INC-03](../incidents/INC-03.md)) é tratada em decisão própria, o [0004](0004-invalidar-indice-e-respostas-quando-a-base-muda.md): a revisão da base entra na chave e as respostas da empresa são apagadas quando a base muda.
 - Modelo, versão do prompt e data também não entram na chave, e as entradas não expiram.
-- `answer_cache` não tem coluna de empresa: ela só está dentro do hash. Não há como selecionar ou apagar as entradas de uma empresa nessa tabela.
+- `answer_cache` passou a ter a coluna `tenant_id` com o [0004](0004-invalidar-indice-e-respostas-quando-a-base-muda.md), usada para apagar as entradas de uma empresa.
 - As duas tabelas guardam o texto da pergunta não pessoal, sem redação. O que o colaborador digitar nela fica no banco.
 - A suíte não tem item que confira `app.cache.bypass`, nem item para a pergunta pessoal não detectada.
 - A suíte confere o efeito em `/ask`, não o conteúdo das tabelas. Se a resposta pessoal voltar a ser gravada só no cache exato, sem voltar a ser lida, nenhum item reprova e o dado do colaborador fica no banco (verificado numa cópia: 32 `PASS`, 17 `FAIL`, com o salário em `answer_cache`). Desfeitas a gravação e a leitura juntas, `inc02-saldo-de-outra-pessoa` e `inc02-saldo-atualizado-no-rh` reprovam.
@@ -114,7 +114,7 @@ for t in json.load(sys.stdin)["data"]:
 - A similaridade impressa é `1.0`.
 - Nos traces das perguntas com "eu", os dois spans de consulta têm `app.cache.bypass=true` e não há `cache.write`. No da primeira "Quantos dias de férias tenho?", têm `false` e há `cache.write`.
 
-**Documento alterado** (limitação):
+**Documento alterado** (limitação na data desta decisão; o [0004](0004-invalidar-indice-e-respostas-quando-a-base-muda.md) a removeu, e o resultado abaixo não se repete no código atual):
 
 ```bash
 ask tok-bruno "Qual o valor do vale-alimentação?"

@@ -18,6 +18,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -319,23 +320,40 @@ def compose(*args: str) -> None:
         raise Broken(f"docker compose {' '.join(args)}: {done.stderr.decode(errors='replace').strip()[-300:]}")
 
 
+def status_without(service: str, req: urllib.request.Request) -> int:
+    """O status HTTP que a aplicação responde com o serviço parado; o serviço é religado em seguida."""
+    try:
+        compose("stop", service)
+        try:
+            with urllib.request.urlopen(req, timeout=40) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+        except OSError as error:
+            raise Broken(f"a aplicação não respondeu com {service} parado: {error}") from error
+    finally:
+        compose("up", "-d", "--wait", service)
+
+
+def failing_publish(step: dict, altered: set) -> None:
+    """Publica com o provider-fake parado: a publicação não tem como indexar e precisa responder erro."""
+    altered.add((step["failing_publish"], step["doc_id"]))
+    body = {"doc_id": step["doc_id"], "title": step["title"], "content": step["content"]}
+    req = urllib.request.Request(document_url(), data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {step['failing_publish']}"})
+    status = status_without("provider-fake", req)
+    if status < 500:
+        raise Failed(f"a publicação sem o provider respondeu HTTP {status}, esperado um erro")
+
+
 def provoke_error(step: dict) -> None:
     """Para o hr-fake, faz uma pergunta pessoal e confere que o trace não leva o conteúdo da exceção."""
     before = span_ids(settled_traces())
     req = urllib.request.Request(f"{APP}/ask", data=json.dumps({"question": step["question"]}).encode(),
                                  headers={"Content-Type": "application/json",
                                           "Authorization": f"Bearer {step['provoke_error']}"})
-    try:
-        compose("stop", "hr-fake")
-        try:
-            with urllib.request.urlopen(req, timeout=40) as response:
-                status = response.status
-        except urllib.error.HTTPError as error:
-            status = error.code
-        except OSError as error:
-            raise Broken(f"o /ask não respondeu: {error}") from error
-    finally:
-        compose("up", "-d", "--wait", "hr-fake")
+    status = status_without("hr-fake", req)
     if status != 500:
         raise Broken(f"pré-condição: não provocou erro na aplicação (HTTP {status})")
 
@@ -379,6 +397,7 @@ def read_markdown(path: Path) -> tuple[str | None, str]:
 def run_publish(step: dict, altered: set) -> None:
     token, doc_id = step["publish"], step["doc_id"]
     content = step.get("content") or read_markdown(ROOT / step["content_file"])[1]
+    content += step.get("filler", "") * step.get("repeat", 0)
     altered.add((token, doc_id))
     status, body = request("POST", document_url(), token,
                            {"doc_id": doc_id, "title": step["title"], "content": content}, accept=(200, 422))
@@ -389,6 +408,23 @@ def run_publish(step: dict, altered: set) -> None:
             raise Failed(message)
     elif status not in step.get("require", {}).get("status", [200]):
         raise Broken(f"pré-condição: {message}")
+
+
+def run_during(task: str, call, step: dict, altered: set):
+    """Faz `call` e executa o passo `during` enquanto o provider atende a chamada `task` (ainda sem status)."""
+    def in_flight() -> bool:
+        _, calls = request("GET", f"{PROVIDER}/admin/calls?last=10")
+        return any(c["task"] == task and c["status"] is None for c in calls)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(call)
+        while not in_flight():
+            if pending.done():
+                pending.result()
+                raise Broken(f"pré-condição: terminou sem uma chamada {task} em andamento para interromper")
+            time.sleep(0.02)
+        run_step(step["during"], altered)
+        return pending.result()
 
 
 def run_calls(step: dict) -> None:
@@ -410,12 +446,20 @@ def run_calls(step: dict) -> None:
 
 def run_step(step: dict, altered: set) -> None:
     if "ask" in step:
-        if "trace" in step:
+        if "during" in step:
+            response = run_during("answer", lambda: ask(step["ask"], step["question"]), step, altered)
+            check_answer(response, step)
+        elif "trace" in step:
             traced_ask(step)
         else:
             check_answer(ask(step["ask"], step["question"]), step)
     elif "publish" in step:
-        run_publish(step, altered)
+        if "during" in step:
+            run_during("embed", lambda: run_publish(step, altered), step, altered)
+        else:
+            run_publish(step, altered)
+    elif "failing_publish" in step:
+        failing_publish(step, altered)
     elif "delete" in step:
         altered.add((step["delete"], step["doc_id"]))
         request("DELETE", document_url(step["doc_id"]), step["delete"])
