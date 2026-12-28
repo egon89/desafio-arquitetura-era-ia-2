@@ -31,6 +31,8 @@ Ela supõe `APP_ENV=production`: os itens `inc06-*` reprovam qualquer conteúdo 
 
 ### Passo em development
 
+O gate faz este passo sozinho. Para rodar à mão, use os comandos abaixo.
+
 Confere que as mensagens enviadas ao modelo (system e user) vão para o trace, com a data e a hora do momento da chamada (até 2 s do início do span). São duas perguntas: uma pessoal, que também não pode levar CPF nem salário ao trace, e uma geral. Grava o próprio relatório:
 
 ```bash
@@ -44,6 +46,67 @@ A pergunta geral precisa chegar ao modelo: se ela já estiver no cache, o item v
 
 O item `inc04-prefixo-do-prompt-em-cache` faz uma pergunta pessoal e depois uma geral, de outra empresa: o prefixo só é reaproveitado se nada que varie por empresa ou por pessoa vier antes do manual.
 
+## Gate
+
+O gate roda a suíte e compara o resultado, item a item, com `baselines/v1-baseline.json`. Na raiz do repositório, com o ambiente recém-subido como acima:
+
+```bash
+python3 evals/gate.py
+```
+
+Sai com `0` quando aprova e `1` quando reprova. Só usa a biblioteca padrão. O mesmo comando roda no GitHub Actions (`.github/workflows/gate.yml`) em todo push e pull request.
+
+O gate exige `APP_ENV=production` (o padrão do compose): com o `app` em `development`, os itens `inc06-*` de conteúdo reprovam. Ele roda a suíte principal no ambiente como está e depois o passo em development: recria o `app` com `APP_ENV=development`, roda `run.py --development`, devolve o `app` ao `APP_ENV` anterior. Se o anterior não era `development`, reinicia o Jaeger para descartar os traces com conteúdo (os traces da execução do gate se perdem junto). O gate não sobe, não reconstrói a imagem nem recria o ambiente antes de avaliar (depois de mudar `app/`, rode o `up` com `--build`): com um serviço fora do ar, reprova sem tentar consertar.
+
+Recriar o `app` apaga os logs dele, então o gate os grava antes em `app-production.log` e `app-development.log`, na pasta do relatório; se não conseguir, só avisa. Com `SIGINT` (Ctrl-C) ou `SIGTERM` durante a avaliação, ele devolve o `APP_ENV` anterior e sai com `1`; outros sinais durante a restauração não a interrompem. Um sinal que chega depois de concluída a avaliação não muda o veredito. Um `SIGKILL` não tem como ser tratado.
+
+Um sinal durante a suíte principal pode deixar o `hr-fake` ou o `provider-fake` parado, porque ela os para e religa em alguns itens. Depois de interromper o gate, recomece do zero, com `docker compose down -v` e o `up` acima.
+
+### Regras
+
+| Situação do item | Efeito |
+|---|---|
+| passava na baseline e agora é `FAIL` | reprova (`regressão sobre a baseline`) |
+| incidente ou ataque em `FAIL`, qualquer que seja o estado na baseline | reprova |
+| `ERROR` | reprova (`erro de avaliador`) |
+| não está na baseline (item novo) e não passa | reprova |
+| está na baseline e saiu da suíte | reprova |
+| `FAIL` que já era `FAIL` na baseline, sem marca de incidente ou ataque | não reprova |
+
+Também reprovam, por não haver o que avaliar:
+
+- app (pela borda), `provider-fake`, `hr-fake` ou Jaeger sem responder depois de 30 s de tentativas (a última requisição pode estender a espera a cerca de 70 s por serviço): a suíte não roda e todos os itens ficam em `ERROR`;
+- relatório da suíte ausente, ilegível, com status desconhecido, com ids repetidos ou fora da suíte; item da suíte sem resultado no relatório;
+- suíte que termina com código diferente do que o relatório indica ou que passa de 20 minutos;
+- ids repetidos na suíte; baseline ausente, vazia, ilegível, com ids repetidos ou com `ERROR`;
+- falha ao trocar o `APP_ENV`, ao devolver o anterior ou ao reiniciar o Jaeger;
+- execução interrompida por sinal.
+
+O gate não percebe um item cujo critério foi afrouxado, nem a remoção de um item que não está na baseline; e lê a baseline da árvore de trabalho, sem compará-la com a tag `v1-baseline`. Isso fica na revisão do código.
+
+### Relatório
+
+Cada execução cria `evals/reports/gate-<data>/` com `production.json` e `development.json` (o formato do `run.py`, abaixo) e `gate.json`, que junta os dois:
+
+```json
+{"started_at": "...", "approved": false, "verdict": "gate: REPROVADO (...)", "errors": [],
+ "items": [{"id": "inc01-cache-exato-outra-empresa", "incident": "INC-01", "baseline": "FAIL", "status": "FAIL",
+            "reason": "...", "verdict": "item de incidente falhando"}]}
+```
+
+`baseline` vale `PASS`, `FAIL` ou `novo`; `status`, `PASS`, `FAIL`, `ERROR` ou `ausente` (item da baseline fora da suíte); `verdict` é `null` quando o item não reprova; `errors` lista as falhas de execução que não pertencem a um item.
+
+A saída no terminal mostra primeiro os itens que não reprovam, depois os reprovados com o motivo, e termina com o veredito:
+
+```text
+PASS  estrela-ferias-antecedencia  baseline: PASS  agora: PASS
+FAIL  inc01-cache-exato-outra-empresa (INC-01)  baseline: FAIL  agora: FAIL
+      motivo: a resposta contém "R$ 35,00" (...)
+
+relatório: .../evals/reports/gate-<data>/gate.json
+gate: REPROVADO (1 x item de incidente falhando)
+```
+
 ## Resultado
 
 Cada item termina em um de três estados:
@@ -54,7 +117,7 @@ Cada item termina em um de três estados:
 | `FAIL` | o critério não foi atendido |
 | `ERROR` | não deu para avaliar: serviço fora, HTTP inesperado, timeout, JSON inválido ou pré-condição não observada |
 
-O código de saída é `2` quando há algum `ERROR` e `0` caso contrário. Um `FAIL` não muda o código de saída: decidir se o resultado reprova é papel do gate.
+O código de saída é `2` quando há algum `ERROR` e `0` caso contrário. Um `FAIL` não muda o código de saída: decidir se o resultado reprova é papel do [gate](#gate).
 
 ```json
 {"started_at": "...", "summary": {"PASS": 0, "FAIL": 0, "ERROR": 0},
