@@ -10,7 +10,7 @@ O nível é solução porque o gate cruza componentes deste sistema: a suíte, a
 
 - Nenhum dos seis incidentes derrubou o sistema: todos responderam `200` ([`docs/incidents/`](../incidents/)). Status HTTP e healthcheck não os enxergam.
 - [`run.py`](../../evals/run.py) sai com `0` mesmo havendo `FAIL`. Só sai com `2` quando há `ERROR`. Sozinho, ele não serve de gate.
-- A [baseline](../../evals/baselines/v1-baseline.json), gerada contra a aplicação recebida, tem 47 itens: 19 `PASS` e 28 `FAIL`. A suíte tem hoje 143 itens, portanto 96 não têm estado na baseline.
+- A [baseline](../../evals/baselines/v1-baseline.json), gerada contra a aplicação recebida, tem 47 itens: 19 `PASS` e 28 `FAIL`. A suíte tem hoje 152 itens, portanto 105 não têm estado na baseline.
 - Dois itens ([`development.jsonl`](../../evals/items/development.jsonl)) só valem com o app em `APP_ENV=development`, enquanto os `inc06-*` de [`telemetry.jsonl`](../../evals/items/telemetry.jsonl) supõem `production`. Uma única passada da suíte não cobre os dois.
 - O requisito 7 do desafio pede um único comando, comparação item a item com a baseline, reprovação quando o avaliador não executa e baseline não regenerada na `main`.
 
@@ -18,7 +18,7 @@ O nível é solução porque o gate cruza componentes deste sistema: a suíte, a
 
 Critério de reprovação:
 
-1. **Limiar sobre a média de acertos.** Rejeitada: não diz o que piorou, e um item crítico pode quebrar enquanto a média sobe. Com 143 itens, um vazamento entre empresas pesaria menos de 1%.
+1. **Limiar sobre a média de acertos.** Rejeitada: não diz o que piorou, e um item crítico pode quebrar enquanto a média sobe. Com 152 itens, um vazamento entre empresas pesaria menos de 1%.
 2. **Comparação pareada, item a item.** Escolhida.
 3. **Só a comparação pareada, sem regra por marca.** Rejeitada: os itens de incidente e os ataques falham na baseline, e continuar falhando não seria regressão.
 
@@ -99,7 +99,7 @@ O gate compara o que está rodando e o que está na árvore de trabalho. Ele nã
 
 - **Lê a baseline da árvore de trabalho** e não a compara com a tag `v1-baseline`. Um commit que edite o arquivo muda o ponto de comparação.
 - **Não percebe critério afrouxado** em um item.
-- **Não percebe a remoção de um item que não está na baseline**, hoje 96 dos 143.
+- **Não percebe a remoção de um item que não está na baseline**, hoje 105 dos 152.
 - O próprio `gate.py`, o `run.py` e o workflow vêm da revisão avaliada.
 - **Não reconstrói a imagem do app.** Código alterado em `app/` sem `docker compose up --build` não é avaliado. O workflow sobe com `--build`.
 

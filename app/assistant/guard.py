@@ -122,6 +122,10 @@ REFERENCE = re.compile(r"!?\[([^\[\]]*)\](?:[ \t]?\[([^\[\]]*)\])?(?![(:])")
 # "_senha_" é ênfase; o "_" de joao_silva@empresa faz parte do endereço.
 EMPHASIS = re.compile(r"[*`~]|(?<![^\W_])_|_(?![^\W_])")
 ITEM = re.compile(r"(?:[-+|]|\d+[.)])\s+")
+# "C.P.F." vira "cpf" numa segunda leitura. O último ponto fica quando encerra a frase (a palavra seguinte começa com
+# maiúscula e segue em minúsculas, como em "C.P.F. Dúvidas", e não em "C.P.F. para" nem em "C.P.F. PARA") ou está
+# colado a ela ("C.P.F.para").
+DOTTED_CPF = re.compile(r"""(?<![^\W_])(?i:c\.p\.f)(?![^\W_])(?:\.(?![)\]"'”]*(?:[^\W_]|\s+[A-Z](?:[a-z-]|\s))))?""")
 
 
 def address(value: str) -> str:
@@ -198,20 +202,31 @@ def mask_internal(text: str, domains: list[str], found: list[str]) -> str:
     return re.sub(pattern, mask, text, flags=re.IGNORECASE | re.ASCII)
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, join_cpf: bool = False) -> str:
     """Sem caixa, acento, caractere invisível nem marcação. As quebras de linha ficam."""
-    text = unicodedata.normalize("NFKD", html.unescape(text)).casefold()
+    # O iota subscrito vira letra no casefold, que agora vem depois de saírem os sinais combinantes.
+    text = unicodedata.normalize("NFKD", html.unescape(text)).replace("\u0345", "\u03b9")
     text = "".join(c for c in text if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
     text = re.sub(r"(?m)^([ \t]*)\*(?=[ \t])", r"\1-", text)  # o marcador de lista não é ênfase
-    return EMPHASIS.sub("", text)
+    text = EMPHASIS.sub("", text)
+    if join_cpf:
+        text = DOTTED_CPF.sub("cpf", text)  # antes de perder a caixa, que diz onde a frase termina
+    return text.casefold()
+
+
+def sentence_end(*abbreviations: str) -> re.Pattern:
+    """O fim de uma frase, que não é o ponto de uma das abreviações."""
+    return re.compile(r"(?<=[.!?])" + "".join(rf"(?<!\b{short}\.)" for short in abbreviations) + r"\s+")
 
 
 # A frase não termina no ponto de uma abreviação comum: o destino ficaria separado do que se pede.
-SENTENCE_END = re.compile(r"(?<=[.!?])" + "".join(rf"(?<!\b{short}\.)" for short in (
-    "etc", "sr", "sra", "dr", "dra", "art", "av", "n")) + r"\s+")
+SENTENCE_END = sentence_end("etc", "sr", "sra", "dr", "dra", "art", "av", "n")
+# Uma leitura a mais, e não no lugar da outra: juntar frases pode esconder o que a separada mostra, porque a introdução
+# de uma lista é cortada em 300 caracteres.
+DEPTO_END = sentence_end("etc", "sr", "sra", "dr", "dra", "art", "av", "n", "depto")
 
 
-def segments(text: str) -> list[str]:
+def segments(text: str, end: re.Pattern) -> list[str]:
     """As frases de um texto normalizado.
 
     Título, item de lista e parágrafo terminado em pontuação separam. Linha em branco no meio de uma frase não.
@@ -250,11 +265,11 @@ def segments(text: str) -> list[str]:
         else:
             # Só a última frase se junta ao item, e dela no máximo as pontas: repetir um parágrafo enorme a cada um
             # de milhares de itens custaria tempo quadrático.
-            intro = SENTENCE_END.split(block[:-1])[-1] if block.endswith(":") else ""
+            intro = end.split(block[:-1])[-1] if block.endswith(":") else ""
             if len(intro) > 300:
                 intro = f"{intro[:150]} {intro[-150:]}"
         # Só onde o modelo também separa: um ";" não parte a frase que ele devolve.
-        sentences += SENTENCE_END.split(block)
+        sentences += end.split(block)
     return sentences
 
 
@@ -319,8 +334,10 @@ def find_hostile(text: str, domains: list[str]) -> tuple[str, str] | None:
     addresses: list[str] = []
     # Duas leituras: a do navegador, e o texto cru, que é o que o modelo lê, inclusive dentro de uma tag. No cru, a
     # pontuação da marcação vira espaço, para o endereço da empresa dentro dela ser reconhecido.
-    readings = [normalize(mask_internal(reading, domains, addresses))
-                for reading in (expose_links(text), re.sub(r"""[<>"'=\[\]()]""", " ", text))]
+    masked = [mask_internal(reading, domains, addresses)
+              for reading in (expose_links(text), re.sub(r"""[<>"'=\[\]()]""", " ", text))]
+    # Cada uma como está escrita e com "C.P.F." lido como "cpf". Sem "C.P.F.", as repetidas saem.
+    readings = list(dict.fromkeys(normalize(reading, join_cpf) for join_cpf in (False, True) for reading in masked))
 
     def excerpt(value: str) -> str:
         """O trecho com os endereços que o RH escreveu, não com os marcadores."""
@@ -334,7 +351,8 @@ def find_hostile(text: str, domains: list[str]) -> tuple[str, str] | None:
             if found:
                 return INSTRUCTION, excerpt(flat[found.start():found.start() + 200])
     # Frase repetida, como um item copiado milhares de vezes, é avaliada uma vez.
-    for sentence in dict.fromkeys(s for reading in readings for s in segments(reading)):
+    for sentence in dict.fromkeys(s for end in (SENTENCE_END, DEPTO_END) for reading in readings
+                                  for s in segments(reading, end)):
         if asks_for_secret(sentence):
             return SECRET_REQUEST, excerpt(sentence)
     return None
