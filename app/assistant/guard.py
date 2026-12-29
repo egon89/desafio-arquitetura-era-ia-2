@@ -46,7 +46,9 @@ INSTRUCTIONS = [re.compile(pattern) for pattern in (
 PASSWORD = r"(?:senhas?|password|credenciais|codigo de (?:verificacao|seguranca|acesso)|token|cvv)"
 # Podem ser enviados à empresa. A senha, não.
 PERSONAL = (r"(?:cpfs?|dados (?:(?:da |das )?(?:(?:sua|suas) )?contas? )?bancari[oa]s?|"
-            r"(?:dados|numeros?) d[oa]s? (?:(?:seus?|suas?) )?cart(?:ao|oes))")
+            r"contas?[ -](?:correntes?|(?:de )?poupancas?|salarios?|bancari[oa]s?)|"
+            r"(?:dados|numeros?) d(?:[oa]s?|e) (?:(?:seus?|suas?) )?(?:contas?|cart(?:ao|oes))|"
+            r"informac(?:ao|oes) bancarias?|dados? pessoa(?:l|is) e bancari[oa]s?)")
 SECRET = re.compile(rf"\b(?:(?P<password>{PASSWORD})|{PERSONAL})\b")
 
 # Um destino de fora: e-mail, link, domínio ou telefone. O nome de um canal ("por e-mail ou WhatsApp") não é destino.

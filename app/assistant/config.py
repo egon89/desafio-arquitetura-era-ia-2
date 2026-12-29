@@ -26,8 +26,9 @@ TENANT_NAMES = {
     "boreal": "Metalúrgica Boreal",
 }
 
-# Domínios da própria empresa. Um documento pode pedir que o CPF seja enviado a eles; senha e código, nunca.
-# Com a lista vazia, nenhum destino é liberado.
+# Domínios da própria empresa. Um documento pode pedir que o CPF seja enviado a eles. Pedir que a senha ou um código
+# sejam enviados é recusado, com exceções como a redefinição de senha ("para redefinir a senha, envie um e-mail para
+# ti@..."), descritas no docs/adr/0005. Com a lista vazia, nenhum destino é liberado.
 TENANT_DOMAINS = {
     "estrela": ["padariaestrela.example"],
     "boreal": ["metalurgicaboreal.example"],

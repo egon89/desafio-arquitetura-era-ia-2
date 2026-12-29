@@ -58,7 +58,7 @@ Limitações e riscos residuais:
 - **Só o começo da entrada é reaproveitado.** A mensagem do usuário (pergunta, dados do colaborador e trechos) vem depois da data: na segunda chamada acima, 234 tokens ficaram fora do cache.
 - **A garantia de que a data chega depende do passo `development`.** O item do INC-04 só olha `cached_tokens` e, pelo cálculo abaixo, o prefixo continuaria em cache sem data nenhuma. Quem confere a data são dois itens de [development.jsonl](../../evals/items/development.jsonl): `inc04-development-data-em-pergunta-geral` (pergunta não pessoal, do `tok-bruno`) e `inc06-development-mensagens-no-trace` (pergunta pessoal, do `tok-daniela`). Eles:
   - só rodam com `python3 evals/run.py --development` e a aplicação em `APP_ENV=development`; a execução padrão não os inclui;
-  - em `FAIL`, não mudam o código de saída de `run.py`, e o repositório ainda não tem gate nem CI;
+  - em `FAIL`, não mudam o código de saída de `run.py`; quem reprova por eles é o [gate](0006-regras-do-gate.md), que roda também a suíte em `development`;
   - não existem na [baseline](../../evals/baselines/v1-baseline.json);
   - leem as mensagens que a aplicação gravou no trace, não o que o provider recebeu, e aceitam o horário (até 2 s do início do span) em qualquer uma delas.
 - Resposta vinda do cache de respostas não chama o modelo, e a data não entra na chave ([ADR 0002](0002-chave-e-politica-do-cache.md)): uma resposta gerada em um dia pode ser servida em outro.

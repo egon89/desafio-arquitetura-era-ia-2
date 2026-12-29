@@ -4,7 +4,7 @@ Relato: [`incidents/`](../../incidents/). O relato diz que o Carlos recebeu 18 d
 
 ## Comando
 
-Rodar na raiz do repositório. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
+Rodar na raiz do repositório, com a aplicação recebida (commit `465b4ef` ou tag `v1-baseline`): numa versão com a correção, a saída é outra. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
 
 ```bash
 docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
@@ -110,8 +110,13 @@ Conclusão a partir do caso inverso observado: só deixar de gravar respostas pe
 
 ## ADR
 
-Pendente
+[ADR 0002: separar o cache de respostas por empresa e não usá-lo em pergunta pessoal](../adr/0002-chave-e-politica-do-cache.md)
 
 ## Itens da suíte
 
-Pendente
+Em [`evals/items/incidents.jsonl`](../../evals/items/incidents.jsonl), rodados por `python3 evals/run.py`:
+
+- `inc02-saldo-de-outra-pessoa`: cada colaborador recebe o próprio saldo
+- `inc02-saldo-pessoal-em-pergunta-geral`: o saldo de quem fez uma pergunta pessoal não é servido a uma pergunta parecida, não pessoal
+- `inc02-resposta-geral-em-pergunta-pessoal`: a resposta guardada de uma pergunta geral não atende a pergunta pessoal parecida
+- `inc02-saldo-atualizado-no-rh`: a mudança de saldo no `hr-fake` aparece na pergunta seguinte

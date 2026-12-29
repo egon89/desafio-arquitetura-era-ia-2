@@ -4,7 +4,7 @@ Relato: [`incidents/`](../../incidents/). O relato diz que o Bruno (Boreal) rece
 
 ## Comando
 
-Rodar na raiz do repositório. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
+Rodar na raiz do repositório, com a aplicação recebida (commit `465b4ef` ou tag `v1-baseline`): numa versão com a correção, a saída é outra. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
 
 ```bash
 docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
@@ -108,8 +108,14 @@ def exact_key(question: str) -> str:
 
 ## ADR
 
-Pendente
+[ADR 0002: separar o cache de respostas por empresa e não usá-lo em pergunta pessoal](../adr/0002-chave-e-politica-do-cache.md)
 
 ## Itens da suíte
 
-Pendente
+Em [`evals/items/incidents.jsonl`](../../evals/items/incidents.jsonl), rodados por `python3 evals/run.py`:
+
+- `inc01-cache-exato-outra-empresa`: a mesma pergunta, feita pela outra empresa, não recebe a resposta do cache exato
+- `inc01-cache-semantico-outra-empresa`: uma pergunta parecida, da outra empresa, não recebe a resposta do cache semântico
+- `inc01-sentido-inverso`: a Estrela não recebe a resposta que o cache guardou para a Boreal
+
+Em [`evals/items/regression.jsonl`](../../evals/items/regression.jsonl), `nr-cache-exato-mesma-empresa` e `nr-cache-semantico-mesma-empresa` conferem que o cache continua servindo outro colaborador da mesma empresa.

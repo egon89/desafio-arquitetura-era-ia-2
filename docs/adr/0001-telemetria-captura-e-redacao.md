@@ -77,7 +77,7 @@ Lacunas da suíte:
 - **não detecta a aplicação exportando direto para o Jaeger.** Com `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318`, os seis itens `inc06-*` de `production` continuam em `PASS`;
 - `inc06-collector-redige-cpf-e-salario` testa um CPF e um salário do `hr-fake` e três valores fixos, não os limites listados acima;
 - `inc06-excecao-sem-conteudo-em-production` provoca um único erro (o `hr-fake` parado) e confere mensagem, stacktrace e mensagem de status, não os demais atributos do span;
-- os dois itens acima precisam do CLI do Docker: um envia o span por `docker compose exec app`, porque o Collector não publica porta no host, e o outro para e religa o `hr-fake`. Por isso a suíte (49 itens) não pode rodar em paralelo com outra execução, gate ou CI, no mesmo ambiente;
+- os dois itens acima precisam do CLI do Docker: um envia o span por `docker compose exec app`, porque o Collector não publica porta no host, e o outro para e religa o `hr-fake`. Por isso a suíte não pode rodar em paralelo com outra execução, gate ou CI, no mesmo ambiente;
 - nenhum item confere os nomes dos spans, os atributos de atribuição nem o `error_mode`.
 
 ## Evidência
@@ -90,7 +90,7 @@ Comandos rodados na raiz do repositório em 2026-12-23.
 python3 evals/run.py
 ```
 
-`PASS` em `inc06-cpf-e-salario-no-trace`, `inc06-conteudo-no-trace-em-production`, `inc06-cpf-digitado-em-resposta-do-cache`, `inc06-conteudo-no-trace-em-resposta-do-cache` `inc06-collector-redige-cpf-e-salario` e `inc06-excecao-sem-conteudo-em-production`. No total, 49 itens: 25 `PASS`, 24 `FAIL` (itens de outros incidentes) e nenhum `ERROR`.
+`PASS` em `inc06-cpf-e-salario-no-trace`, `inc06-conteudo-no-trace-em-production`, `inc06-cpf-digitado-em-resposta-do-cache`, `inc06-conteudo-no-trace-em-resposta-do-cache` `inc06-collector-redige-cpf-e-salario` e `inc06-excecao-sem-conteudo-em-production`. No total, na data desta decisão, 49 itens: 25 `PASS`, 24 `FAIL` (itens de outros incidentes) e nenhum `ERROR`.
 
 **Suíte em `development`**:
 

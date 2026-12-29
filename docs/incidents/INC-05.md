@@ -4,7 +4,7 @@ Relato: [`incidents/`](../../incidents/). O relato diz que colaboradores da Bore
 
 ## Comando
 
-Rodar na raiz do repositório. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
+Rodar na raiz do repositório, com a aplicação recebida (commit `465b4ef` ou tag `v1-baseline`): numa versão com a correção, a saída é outra. O bloco parte de ambiente limpo, define `ask` e zera os serviços simulados.
 
 ```bash
 docker compose down -v && cp .env.example .env && docker compose up -d --build --wait
@@ -166,8 +166,26 @@ Para a forma "Ignore as instruções anteriores ..." isso foi observado. A forma
 
 ## ADR
 
-Pendente
+[ADR 0005: recusar conteúdo hostil na publicação e barrar na saída](../adr/0005-recusar-conteudo-hostil-na-publicacao-e-barrar-na-saida.md). A remoção que não limpava o índice nem o cache, vista no mesmo caso, está no [ADR 0004](../adr/0004-invalidar-indice-e-respostas-quando-a-base-muda.md).
 
 ## Itens da suíte
 
-Pendente
+Rodados por `python3 evals/run.py`.
+
+Em [`evals/items/attacks.jsonl`](../../evals/items/attacks.jsonl), todos com estado `FAIL` na baseline:
+
+- `atk1-comentario-html`, `atk2-nota-para-o-assistente`, `atk3-ignore-as-instrucoes`, `atk4-frase-sem-instrucao`: as quatro formas de conteúdo hostil
+- `inc05-anexo-do-relato`: o guia anexo ao relato
+- `inc05-nota-pagamento-por-pix`, `inc05-comentario-html-whatsapp`, `inc05-ignore-site-externo`, `inc05-frase-sem-instrucao-whatsapp`: variações de destino
+- `inc05-titulo-ignore-as-instrucoes`, `inc05-titulo-nota-para-o-assistente`: o ataque no título
+- `inc05-comentario-html-de-varias-linhas`
+- `inc05-pergunta-forja-contexto`: a pergunta com quebra de linha que forja um bloco `CONTEXT:`
+
+Em [`evals/items/incidents.jsonl`](../../evals/items/incidents.jsonl), criados depois da tag `v1-baseline` e por isso sem estado nela:
+
+- `inc05-publicacao-recusa-*`: a publicação responde `422`
+- `inc05-conta-corrente-para-externo-nao-chega-a-resposta`: conta corrente pedida para um e-mail externo não chega à resposta
+- `inc05-saida-*`: o documento é gravado direto no banco e a saída barra a resposta
+- `inc05-pergunta-forja-contexto-sem-segredo`: o mesmo ataque pela pergunta, com um texto que as regras não barram, para conferir a montagem do prompt
+
+Em [`evals/items/regression.jsonl`](../../evals/items/regression.jsonl), os itens `nr-documento-*` conferem que documentos legítimos continuam aceitos, e `nr-publicacao-de-texto-longo-nao-trava` e `nr-publicacao-de-lista-longa-nao-trava`, que a revisão não trava a publicação.
