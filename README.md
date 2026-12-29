@@ -182,7 +182,7 @@ gate: REPROVADO (1 x item de incidente falhando)
 
 O workflow [`gate.yml`](.github/workflows/gate.yml) sobe o ambiente do zero e roda o gate em todo push e pull request, e publica o relatório como artefato.
 
-- [Execução aprovada na `main`](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52393733016)
+- [Execução aprovada na `main`](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52596620738)
 - [Execução reprovada por um PR que desfaz a correção do INC-01](https://github.com/egon89/desafio-arquitetura-era-ia-2/actions/runs/52395941812)
 
 ## Mapa de decisões

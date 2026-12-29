@@ -21,7 +21,8 @@ receivers:
 
 processors:
   transform/redact:
-    # Se uma instrução falhar, o lote é descartado em vez de seguir sem redação.
+    # Na dúvida, não exporta: um erro em qualquer transformação derruba o lote inteiro, que assim
+    # nunca chega ao Jaeger com o texto original.
     error_mode: propagate
     # Um grupo por contexto. Numa lista única o contexto inferido seria o do evento, e um span
     # sem eventos sairia sem redação.
